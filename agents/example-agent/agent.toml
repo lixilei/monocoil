@@ -1,0 +1,19 @@
+[agent]
+name = "example-agent"
+description = "Example agent for testing the kernel"
+
+[budget]
+max_tokens = 500000
+max_cost_microdollars = 500000
+max_steps = 50
+max_wall_time_s = 300
+
+[compute]
+primary = { modality = "text", min_tier = "low" }
+
+[tools]
+allowed = ["echo"]
+
+[scheduling]
+default_urgency = 150
+preemptible = true

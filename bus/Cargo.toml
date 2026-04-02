@@ -1,0 +1,13 @@
+[package]
+name = "monocoil-bus"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+monocoil-common = { path = "../common" }
+monocoil-queue = { path = "../queue" }
+tokio.workspace = true
+serde.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true

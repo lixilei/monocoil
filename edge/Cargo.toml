@@ -1,0 +1,16 @@
+[package]
+name = "monocoil-edge"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+monocoil-common = { path = "../common" }
+monocoil-runtime = { path = "../runtime" }
+tokio.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+async-trait.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

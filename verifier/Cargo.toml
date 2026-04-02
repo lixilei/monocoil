@@ -1,0 +1,12 @@
+[package]
+name = "monocoil-verifier"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+monocoil-common = { path = "../common" }
+monocoil-tools = { path = "../tools" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

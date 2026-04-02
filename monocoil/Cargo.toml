@@ -1,0 +1,35 @@
+[package]
+name = "monocoil"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "monocoil"
+path = "src/main.rs"
+
+[dependencies]
+monocoil-kernel = { path = "../kernel" }
+monocoil-common = { path = "../common" }
+monocoil-queue = { path = "../queue" }
+monocoil-runtime = { path = "../runtime" }
+monocoil-observe = { path = "../observe" }
+monocoil-tools = { path = "../tools" }
+monocoil-bus = { path = "../bus" }
+monocoil-memory-store = { path = "../memory-store" }
+monocoil-edge = { path = "../edge" }
+monocoil-safety = { path = "../safety" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+toml.workspace = true
+anyhow.workspace = true
+dotenvy.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+dotenvy.workspace = true
+monocoil-router = { path = "../router" }
+monocoil-verifier = { path = "../verifier" }

@@ -1,0 +1,10 @@
+[package]
+name = "monocoil-observe"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+monocoil-common = { path = "../common" }
+serde.workspace = true
+chrono.workspace = true
+tracing.workspace = true

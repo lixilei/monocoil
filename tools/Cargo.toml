@@ -1,0 +1,15 @@
+[package]
+name = "monocoil-tools"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+monocoil-common = { path = "../common" }
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }

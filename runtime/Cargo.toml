@@ -1,0 +1,21 @@
+[package]
+name = "monocoil-runtime"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+monocoil-common = { path = "../common" }
+monocoil-tools = { path = "../tools" }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+chrono.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+reqwest.workspace = true
+tokio-stream.workspace = true
+futures.workspace = true
+dotenvy.workspace = true

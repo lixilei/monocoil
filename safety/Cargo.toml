@@ -1,0 +1,13 @@
+[package]
+name = "monocoil-safety"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+monocoil-common = { path = "../common" }
+monocoil-bus = { path = "../bus" }
+tokio.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+async-trait.workspace = true

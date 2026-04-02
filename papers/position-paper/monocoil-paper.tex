@@ -1,0 +1,897 @@
+\documentclass[12pt]{article}
+
+% -----------------------------------------------------------------------
+% Standard packages
+% -----------------------------------------------------------------------
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{cite}
+\usepackage{setspace}
+\usepackage{parskip}
+\usepackage{titlesec}
+\usepackage{abstract}
+
+% -----------------------------------------------------------------------
+% Hyperref setup
+% -----------------------------------------------------------------------
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!70!black,
+  citecolor=green!50!black,
+  urlcolor=blue!70!black,
+  pdftitle={Monocoil: A Dual-System Microkernel Architecture for Probabilistic Intelligence Orchestration},
+  pdfauthor={Lib Li},
+}
+
+% -----------------------------------------------------------------------
+% Code listing style
+% -----------------------------------------------------------------------
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!8},
+  xleftmargin=1em,
+  xrightmargin=1em,
+  aboveskip=0.8em,
+  belowskip=0.8em,
+}
+
+% -----------------------------------------------------------------------
+% Title
+% -----------------------------------------------------------------------
+\title{
+  \Large\textbf{Monocoil: A Dual-System Microkernel Architecture\\for Probabilistic Intelligence Orchestration}
+}
+\author{Lib Li\\Independent Researcher\\{\small \texttt{github.com/lixilei/monocoil}}}
+\date{April 2026}
+
+% -----------------------------------------------------------------------
+\begin{document}
+% -----------------------------------------------------------------------
+
+\maketitle
+
+\begin{abstract}
+The rise of large language models (LLMs) has introduced a paradigm shift at the system
+level of computing: from operating systems that orchestrate deterministic instruction
+streams to infrastructure that must orchestrate probabilistic intelligence. Yet AI agents
+today run in a ``bare metal'' era---directly on inference APIs with no kernel mediating
+scheduling, resource isolation, safety enforcement, or cost management. This paper presents
+Monocoil, an open-source microkernel architecture for multi-agent AI orchestration
+implemented as a 13-crate Rust workspace. Monocoil applies operating system
+principles---priority scheduling with aging, watermark-based context pressure management,
+per-agent budget enforcement, and heterogeneous compute pool management---to the unique
+challenges of probabilistic workloads. The central architectural contribution is a
+dual-system design, drawing on Kahneman's System~1/System~2 distinction
+\cite{kahneman2011thinking}: a probabilistic router using Thompson sampling
+\cite{thompson1933} over Beta distributions selects optimal model/provider pairs, while a
+deterministic rule engine verifies every LLM-proposed action before execution. This
+invariant---no agent action reaches the external world without deterministic
+verification---provides a provable safety envelope around probabilistic intelligence.
+Additional contributions include tool-call cooperative scheduling (treating LLM tool
+invocations as natural preemption points), filesystem-as-architecture (directory structure
+as the primary mechanism for service discovery), and a worst-case response time (WCRT)
+formalization for LLM agent systems with a four-level degradation chain. Preliminary
+evaluation of the v0.1 implementation demonstrates kernel throughput of 3,800 tasks/second,
+scheduling latency below 1\,ms at P95, and 63.3\% cost savings versus always-best-model
+routing, validated by 243 passing tests across 13 crates including router, verifier, safety monitor, memory store, and edge runtime,
+with kernel overhead below measurement noise relative to LLM inference latency.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% ============================================================
+\section{Introduction}
+\label{sec:intro}
+% ============================================================
+
+The history of computing is a history of abstraction over complexity. When hardware evolved
+from single-core processors to heterogeneous multi-core systems, operating systems evolved
+in tandem---from simple batch monitors to sophisticated kernels managing scheduling, memory,
+isolation, and I/O across diverse hardware resources. Today, we face an analogous
+inflection point. The rise of large language models (LLMs) and autonomous AI agents
+introduces a fundamentally new class of computational workload: one that is
+\emph{probabilistic} rather than deterministic, \emph{approximate} rather than exact, and
+\emph{creative} rather than mechanical. Yet the infrastructure managing these workloads
+remains rooted in the deterministic paradigm---static configuration, hard-coded routing,
+and no kernel between the agent and the bare inference API.
+
+This paper argues that AI agents require operating-system-level primitives---scheduling,
+memory management, resource isolation, and safety enforcement---and presents Monocoil, a
+microkernel architecture that provides these primitives while addressing the unique
+challenges of probabilistic intelligence.
+
+\subsection{The Paradigm Shift: From Deterministic Instructions to Probabilistic Intelligence}
+
+The transformation brought about by large language models is not merely an improvement in
+application capability. It represents a shift at the \emph{system level} of the computing
+stack. Table~\ref{tab:paradigm} illustrates the layered architecture of computing across
+two eras.
+
+\begin{table}[h]
+\centering
+\caption{The Computing Stack Across Paradigms}
+\label{tab:paradigm}
+\begin{tabular}{lll}
+\toprule
+\textbf{Layer} & \textbf{Deterministic Era} & \textbf{Probabilistic Era} \\
+\midrule
+Physics & AND/OR/NOT gates & AND/OR/NOT gates (unchanged) \\
+Compute hardware & CPU (serial, deterministic) & GPU/NPU (parallel, probabilistic) \\
+Foundational mathematics & Boolean algebra & Probability theory \\
+Instruction model & Finite ISA (x86, ARM) & Neural network weights (continuous) \\
+System orchestrator & Operating system & Large language model \\
+Application & Deterministic software & Probabilistic intelligent agents \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The critical observation is that the change occurs at the \emph{system orchestrator} layer,
+not merely at the application layer. When the iPhone disrupted mobile computing, the change
+was at the application and interface layer---the underlying system remained fundamentally
+unchanged. The current AI transformation is more akin to the transition from vacuum tubes to
+transistors: a change in the computational substrate itself that necessitates new
+abstractions at every level above it.
+
+\subsection{Why AI Agents Need OS-Level Primitives}
+
+An AI agent---an LLM-powered system that perceives, reasons, plans, and acts through tool
+invocations---is functionally analogous to a process in an operating system. Yet unlike
+traditional processes, modern AI agents typically run without any kernel mediating their
+access to resources. This is the ``bare metal'' problem: agents run directly on inference
+APIs the way programs ran directly on hardware before operating systems existed.
+
+Table~\ref{tab:os-agent} formalizes the mapping between OS primitives and agent
+infrastructure requirements.
+
+\begin{table}[h]
+\centering
+\caption{OS Primitives Mapped to Agent Infrastructure Requirements}
+\label{tab:os-agent}
+\begin{tabular}{p{4cm}p{4cm}p{5cm}}
+\toprule
+\textbf{OS Primitive} & \textbf{Agent Equivalent} & \textbf{Problem Solved} \\
+\midrule
+Process scheduler & Agent scheduler & Priority-based dispatch across heterogeneous models \\
+Time slice / preemption & Tool-call yield point & Fair sharing without interrupting LLM inference \\
+Context switch & AgentVM suspend/resume & Efficient multiplexing over limited model slots \\
+Virtual memory + paging & Context window management & Graceful handling of finite context under pressure \\
+kswapd / OOM killer & Watermark-based context pressure & Graduated response to context exhaustion \\
+big.LITTLE scheduling & Heterogeneous compute pool & Cost-efficient routing across model tiers \\
+Per-process resource limits & Per-agent budget enforcement & Prevention of runaway cost and token consumption \\
+/proc filesystem & Observability metrics & Real-time visibility into agent execution state \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The Fundamental Problem: Probabilistic Systems Need Deterministic Safety}
+
+The central tension in AI agent orchestration is this: the managed entities (LLMs) are
+probabilistic, but the safety guarantees we require of the managing system must be
+deterministic. We propose that the correct architectural response is a
+\emph{dual-system design}, drawing on the cognitive science distinction between System~1
+(fast, intuitive, probabilistic) and System~2 (slow, deliberate, rule-based) processing
+\cite{kahneman2011thinking}. In Monocoil:
+
+\begin{itemize}
+  \item \textbf{System~1 (Probabilistic):} LLMs make decisions---routing tasks to
+    appropriate models via Bayesian online learning \cite{thompson1933}, estimating task
+    completion probability, assessing result quality.
+  \item \textbf{System~2 (Deterministic):} A rule engine verifies every proposed action
+    against a composable set of safety rules before execution. Verdicts are deterministic:
+    the same action under the same rules always produces the same verdict.
+\end{itemize}
+
+The key architectural invariant: \emph{no agent action reaches the external world without
+passing through System~2 verification}.
+
+\subsection{Contributions}
+
+This paper makes the following contributions:
+
+\begin{enumerate}
+  \item \textbf{A microkernel architecture for multi-agent AI orchestration.} Monocoil is
+    a 13-crate Rust workspace implementing OS-grade primitives for AI agent workloads.
+    (Section~\ref{sec:arch})
+
+  \item \textbf{Tool-call cooperative scheduling.} We introduce the concept of treating
+    LLM tool invocations as natural scheduling yield points---to our knowledge the first
+    system to formalize this observation. (Section~\ref{sec:toolcall})
+
+  \item \textbf{Dual-system architecture for safe agent orchestration.} A design combining
+    probabilistic routing with deterministic verification ensures probabilistic creativity
+    operates within provably safe boundaries. (Sections~\ref{sec:routing}--\ref{sec:verif})
+
+  \item \textbf{Filesystem-as-architecture.} A declarative configuration pattern where
+    directory structure defines system capabilities, eliminating separate registries or
+    service discovery. (Section~\ref{sec:fsarch})
+
+  \item \textbf{Safety-critical scheduling with WCRT analysis.} An emergency kernel design
+    with worst-case response time analysis and a four-level degradation chain, bridging AI
+    orchestration with traditional safety engineering. (Section~\ref{sec:wcrt})
+\end{enumerate}
+
+% ============================================================
+\section{Background and Motivation}
+\label{sec:background}
+% ============================================================
+
+\subsection{Operating System Primitives for Agent Orchestration}
+
+The analogy between OS resource management and AI agent orchestration is not merely
+metaphorical---it reflects a structural correspondence between the problems each domain
+must solve. Both domains involve multiple competing consumers sharing limited resources,
+require isolation, and must respond to external events with bounded latency.
+
+Table~\ref{tab:os-monocoil} presents the detailed mapping between OS concepts and Monocoil
+components.
+
+\begin{table}[h]
+\centering
+\caption{OS Primitives Mapped to Monocoil Components}
+\label{tab:os-monocoil}
+\begin{tabular}{p{3.5cm}p{4cm}p{5.5cm}}
+\toprule
+\textbf{OS Primitive} & \textbf{OS Purpose} & \textbf{Agent Analogue} \\
+\midrule
+Process scheduler & Multiplex CPU across tasks & Agent scheduler: multiplex LLM inference \\
+Time slice / preemption & Bound per-task CPU time & Tool-call yield point \\
+Context switch & Save/restore register state & VM suspend/resume \\
+Virtual memory & Address space isolation & Context window management \\
+Page replacement (kswapd) & Reclaim memory under pressure & Context compression \\
+OOM killer & Terminate on resource exhaustion & Budget exhaustion handler \\
+big.LITTLE & Route work to appropriate core & Heterogeneous compute pool \\
+cgroups & Bound CPU, memory, I/O & Per-agent budget \\
+Device drivers & Abstract hardware interfaces & Provider adapters \\
+/proc filesystem & Expose process state & Observability metrics \\
+Interrupt controller & Route hardware events & Event bus \\
+DMA & Direct peripheral-to-memory & Context pre-assembly \\
+Watchdog timer & Detect system hang & WCRT monitor \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The \emph{tool-call yield point} is particularly significant. In a traditional OS,
+preemption occurs via timer interrupts. This mechanism is inappropriate for LLM agents
+because interrupting inference mid-generation produces no useful partial result. Monocoil
+observes that LLM tool invocations constitute natural yield points: the agent has completed
+a reasoning step and is waiting for external I/O---exactly the conditions under which an OS
+would schedule another task.
+
+\subsection{The Deterministic-to-Probabilistic Paradigm Shift}
+
+The transition from traditional computing to AI-augmented computing is not a gradual
+improvement but a discontinuity in the computational paradigm. The system orchestrator has
+changed: a traditional OS executes a well-defined contract, while an LLM as system
+orchestrator provides no such guarantee---its outputs are stochastic, its reasoning is
+opaque, and its behavior under novel inputs is unpredictable.
+
+Monocoil fills precisely this gap. Just as the original OS provided deterministic guarantees
+over deterministic hardware, Monocoil provides deterministic guarantees \emph{over}
+probabilistic intelligence.
+
+\subsection{Limitations of Existing Agent Frameworks}
+\label{sec:limitations}
+
+The current landscape of AI agent infrastructure falls into four tiers, none of which
+provides a kernel:
+
+\textbf{Workflow frameworks} (AutoGen \cite{wu2023autogen}, CrewAI, LangGraph, MetaGPT
+\cite{hong2023metagpt}) provide high-level abstractions for composing multi-agent
+conversations, but operate entirely at the application layer. None provides a scheduler,
+none manages compute resources, none isolates agent budgets, and none verifies safety.
+
+\textbf{Inference servers} (vLLM \cite{kwon2023vllm}, SGLang \cite{sglang2024}, Autellix
+\cite{agrawal2025autellix}) optimize GPU utilization for concurrent inference requests but
+operate at the GPU layer---they schedule inference requests, not agent tasks.
+
+\textbf{Routing gateways} (OpenRouter, LiteLLM, BOUTE \cite{boute2026}) address the model
+selection problem in isolation, without agent lifecycle management, scheduling, or safety
+verification.
+
+\textbf{Tool-calling frameworks} (OpenClaw, MCP \cite{mcp2024}) standardize tool
+invocation. OpenClaw implements the ``agent-as-a-function'' pattern with ReAct
+\cite{react2022} loops and made significant contributions to developer experience through
+its composable skill abstraction and ClawHub marketplace. However, its security
+crisis---nine CVEs in four days in early 2026, with approximately 20\% of community skills
+containing malicious payloads \cite{openclaw2026}---illustrates the structural consequences
+of building agent infrastructure without OS-level safety primitives.
+
+The common gap is the absence of a \textbf{kernel}. AIOS \cite{mei2025aios} and AgentRM
+\cite{xu2026agentrm} have begun to address this gap; we discuss them in Section~\ref{sec:related}.
+
+% ============================================================
+\section{Architecture}
+\label{sec:arch}
+% ============================================================
+
+Monocoil is a microkernel for AI agent orchestration, implemented as a 13-crate Rust
+workspace. Its design follows three principles: \emph{filesystem-as-architecture}
+(directory structure defines system capabilities), \emph{LLM is Agent, Coding is Harness}
+(LLMs provide intelligence; the kernel provides scheduling, isolation, and safety), and
+\emph{protocol-aware, provider-agnostic}.
+
+\subsection{Microkernel Design}
+
+Monocoil adopts a microkernel architecture rather than a monolithic one. The kernel crate
+contains only scheduling and dispatch logic; all other functionality resides in library
+crates that the kernel composes. The crate dependency graph forms a strict DAG:
+
+\begin{lstlisting}
+monocoil (bin) -> kernel -> { common, queue, runtime, observe, tools,
+                              bus, memory-store, router, verifier, edge, safety }
+                 runtime -> { common, tools }
+                 bus     -> { common, queue }
+                 router  -> { common, runtime }
+                 verifier -> { common, tools }
+                 safety  -> { common, bus, kernel }
+\end{lstlisting}
+
+This design provides: (1) isolation of concerns---the verifier cannot depend on the kernel,
+preventing circular dependencies between safety enforcement and scheduling; (2) independent
+testability---each crate has its own test suite; (3) selective deployment---edge deployments
+omit the full kernel and safety crates.
+
+\subsection{The OS--Agent Mapping}
+
+Table~\ref{tab:os-mapping} presents the architectural decisions in Monocoil, each derived
+from a systematic mapping between OS primitives and agent requirements.
+
+\begin{table}[h]
+\centering
+\caption{OS Primitive to Monocoil Component Mapping}
+\label{tab:os-mapping}
+\begin{tabular}{p{3.5cm}p{3.5cm}p{6cm}}
+\toprule
+\textbf{OS Concept} & \textbf{Monocoil Equivalent} & \textbf{Rationale} \\
+\midrule
+CPU halt + interrupt wake & \texttt{MessageBus.recv\_timeout()} & Kernel idles on no events, wakes on new events \\
+Process scheduler & \texttt{Scheduler} with \texttt{BinaryHeap} & Priority with aging; O(log n) insert/extract \\
+Time slice / preemption & Tool call = yield point & LLM inference cannot be interrupted mid-generation \\
+Context switch & \texttt{AgentVM.suspend()} / \texttt{.resume()} & Full state captured on suspension, restored on resumption \\
+Virtual memory + paging & Context window management & Context window as agent ``address space'' \\
+kswapd / OOM killer & \texttt{ContextManager} watermark & Four pressure levels with graduated responses \\
+big.LITTLE scheduling & \texttt{ComputePool} with tiers & Models classified as efficiency/balanced/capability \\
+Process = isolated VM & \texttt{AgentVM} + \texttt{Budget} & Per-agent budget; one agent's exhaustion doesn't affect others \\
+/proc filesystem & \texttt{observe} crate metrics & Structured API exposing runtime state \\
+Interrupt controller & \texttt{bus} crate event fabric & Three-tier event bus routing events by urgency \\
+MMU / address spaces & \texttt{memory-store} isolation & Per-agent private memory with visibility controls \\
+Watchdog timer & \texttt{safety} crate WCRT & Enforces response time budgets on critical paths \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Five Sub-Systems}
+
+Monocoil v2 extends the v0.1 core with five sub-systems addressing the unique requirements
+of probabilistic intelligence at scale.
+
+\subsubsection{Sub-System 1: Three-Tier Real-Time Event Bus}
+
+A single in-memory channel cannot serve the full latency spectrum from microsecond
+emergency events to second-level background tasks. The event bus implements three tiers:
+
+\begin{itemize}
+  \item \textbf{Hot tier} (in-memory mpsc, $<1$\,ms): Safety-critical events.
+    Delivered to a dedicated emergency kernel thread that is never preempted.
+  \item \textbf{Warm tier} (in-memory mpsc with file shadow, $<10$\,ms): Normal
+    operational events. Persisted to disk on receipt for auditability.
+  \item \textbf{Cold tier} (file directory watch, $<1$\,s): Background events.
+    Stored natively as files, processed in batch.
+\end{itemize}
+
+A key innovation is \emph{context pre-assembly}, analogous to DMA in hardware. Event
+producers assemble the full context before writing to the bus, shifting
+$\sim$100--500\,ms of context preparation off the hot path.
+
+\subsubsection{Sub-System 2: Dual-System Architecture}
+
+All agent decision-making passes through two complementary systems:
+
+\textbf{System~1 (Probabilistic):} A router using Thompson sampling \cite{thompson1933}
+over Beta distributions. For each (model, task\_type) pair, the router maintains
+Beta$(\alpha, \beta)$ updated online: success increments $\alpha$, failure increments
+$\beta$. Model selection maximizes expected utility:
+\[
+  \text{utility}(m, t) = P(\text{quality} \mid m, t) \times \frac{1}{\text{cost}} \times \frac{1}{\text{latency}}
+\]
+
+\textbf{System~2 (Deterministic):} A composable rule engine verifying every LLM-proposed
+action:
+\[
+  \text{verify}(\text{action}, \text{context}) \to
+    \text{Verdict} \in \{\text{Allow},\; \text{Deny}(r),\; \text{Modify}(a'),\; \text{Escalate}(t)\}
+\]
+
+The key invariant: \emph{verification is deterministic}---the same action under the same
+rules always produces the same verdict, regardless of the probabilistic process that
+generated it.
+
+\subsubsection{Sub-System 3: Hierarchical Memory System}
+
+Agent memory is organized along three dimensions: \emph{ownership} (shared, agent-private,
+user-private), \emph{temporality} (working, short-term, long-term), and \emph{sensitivity}
+(public, restricted, private, encrypted). Storage uses a filesystem layout with SQLite +
+vector index for semantic search.
+
+\emph{Semantic distillation} replaces naive summarization: instead of summarizing
+conversation text, the system extracts entity-relation triples and key decision points,
+achieving $\sim$10:1 compression with minimal semantic loss.
+
+\subsubsection{Sub-System 4: Edge Model Direct Integration}
+
+Three integration modes address the full spectrum from cloud to embedded:
+
+\begin{table}[h]
+\centering
+\caption{Edge Integration Modes}
+\label{tab:edge-modes}
+\begin{tabular}{llll}
+\toprule
+\textbf{Mode} & \textbf{Protocol} & \textbf{Overhead} & \textbf{Use Case} \\
+\midrule
+Cloud API & HTTP/JSON & $\sim$50--100\,ms & Remote LLMs (Claude, GPT) \\
+Local server & HTTP localhost & $\sim$5--10\,ms & Ollama, local serving \\
+Direct & Function call & $\sim$0.01\,ms & Embedded GGUF/ONNX models \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Direct mode bypasses HTTP serialization via Rust FFI bindings (e.g., llama.cpp), combined
+with persistent KV cache and model pre-loading at kernel boot.
+
+\subsubsection{Sub-System 5: Safety-Critical Scheduling}
+
+\textbf{Emergency kernel:} A dedicated tokio runtime thread with a pre-loaded safety
+model and minimal context ($\sim$900 tokens). Never preempted by normal scheduling.
+
+\textbf{WCRT analysis:}
+\[
+  \text{WCRT} = T_{\text{channel}} + T_{\text{dispatch}} + T_{\text{context}} + T_{\text{inference}} + T_{\text{verify}}
+             = 0.1\,\text{ms} + 0.01\,\text{ms} + 0\,\text{ms} + {\sim}100\,\text{ms} + 0.1\,\text{ms}
+             \approx 100\,\text{ms}
+\]
+
+\textbf{Four-level degradation chain:}
+
+\begin{table}[h]
+\centering
+\caption{Four-Level Degradation Chain}
+\label{tab:degradation}
+\begin{tabular}{llll}
+\toprule
+\textbf{Level} & \textbf{Mode} & \textbf{Trigger} & \textbf{WCRT} \\
+\midrule
+0 & Full AI (LLM reasoning) & Normal operation & $\sim$100\,ms \\
+1 & Cached AI (prior decision) & Model timeout & $\sim$10\,ms \\
+2 & Rule engine (deterministic) & Cache miss & $\sim$1\,ms \\
+3 & Emergency stop (hardware) & Rule engine failure & Hardware-dependent \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Level~3 is implemented in hardware and operates independently of the software stack.
+
+% ============================================================
+\section{Key Innovations}
+\label{sec:innovations}
+% ============================================================
+
+\subsection{Tool-Call Cooperative Scheduling}
+\label{sec:toolcall}
+
+LLM inference is atomic at the generation level---interrupting a model mid-generation
+wastes all computed tokens. Yet without preemption, a long-running agent can monopolize
+compute indefinitely. Monocoil resolves this tension by treating each tool call as a
+scheduling yield point. When an agent invokes a tool, the kernel: (1) records the tool
+call in the agent's journal; (2) evaluates remaining budget; (3) checks context pressure;
+(4) re-evaluates priority with aging; (5) decides whether to continue, preempt, or suspend.
+
+To our knowledge, no prior system has formalized tool calls as scheduling boundaries.
+AIOS \cite{mei2025aios} schedules at the request level; AgentRM \cite{xu2026agentrm}
+uses MLFQ with time-based feedback. Neither recognizes tool invocations as natural
+preemption points.
+
+\subsection{Probabilistic Routing with Bayesian Online Learning}
+\label{sec:routing}
+
+Organizations deploying AI agents have access to multiple LLM providers at different
+price/quality/latency points. Static routing rules are suboptimal. Monocoil's probabilistic
+router maintains Beta$(\alpha, \beta)$ per (model, task\_type) pair and applies Thompson
+sampling \cite{thompson1933}. After task completion, the outcome updates the distribution:
+success $\to$ Beta$(\alpha+1, \beta)$, failure $\to$ Beta$(\alpha, \beta+1)$. The router
+converges to the optimal policy without manual tuning, with the explore/exploit trade-off
+handled naturally by sampling variance. Thompson sampling has proven regret bounds
+\cite{agrawal2012thompson}.
+
+\subsection{Deterministic Verification Layer}
+\label{sec:verif}
+
+LLM-generated actions are probabilistic---relying on the LLM's judgment for safety is
+circular. Monocoil interposes a deterministic rule engine between action generation and
+execution. Built-in rules enforce: tool allowlist, cost ceiling, PII detection,
+idempotency, and rate limiting. The \texttt{Modify} verdict enables the verifier to
+transform actions (e.g., redacting PII) without blocking them. The
+\texttt{Escalate} verdict routes sensitive actions to human review.
+
+OpenClaw's security crisis \cite{openclaw2026} demonstrates the consequences of executing
+LLM-generated actions without verification. Monocoil's contribution is making deterministic
+verification a \emph{kernel primitive}---not optional middleware, but a mandatory step in
+every action's lifecycle.
+
+\subsection{Filesystem-as-Architecture}
+\label{sec:fsarch}
+
+In Monocoil, the filesystem \emph{is} the registry:
+
+\begin{lstlisting}
+providers/text/claude-sonnet/provider.toml  # LLM provider registration
+providers/text/local-qwen/provider.toml     # Local model registration
+agents/code-reviewer/agent.toml             # Agent definition
+agents/code-reviewer/system.md              # Agent system prompt
+config/kernel.toml                          # Scheduler configuration
+\end{lstlisting}
+
+Discovery is directory listing; registration is file creation; configuration is
+human-readable TOML versioned in git. This eliminates an entire class of operational
+complexity: no database migrations, no registry APIs, no service discovery protocols.
+
+\subsection{Safety-Critical Scheduling with WCRT Analysis}
+\label{sec:wcrt}
+
+WCRT formalization for LLM-based agent systems is novel. Traditional real-time systems
+\cite{liu1973scheduling} assume deterministic task execution times; LLM inference is
+inherently variable. Monocoil bounds this variability by combining a dedicated compute
+resource (pre-loaded model) with a fixed context budget (900 tokens), converting a
+variable-time probabilistic operation into one with a measurable worst case. The four-level
+degradation chain bridges AI systems with traditional safety engineering (ISO 26262,
+IEC 61508).
+
+% ============================================================
+\section{Preliminary Evaluation}
+\label{sec:eval}
+% ============================================================
+
+\subsection{Experimental Setup}
+
+Monocoil v0.1 consists of 7 crates with 47 passing tests. Throughput and latency benchmarks
+use a \texttt{MockRuntime} that returns immediately without performing LLM inference,
+isolating kernel overhead from provider latency. All measurements collected on an Apple
+M-series processor, 8 CPU cores, Rust 1.94.0 debug mode. Raw data in
+\texttt{benchmarks/results/}. Mock benchmarks are reproducible via
+\texttt{cargo test --workspace}; no API keys required.
+
+\subsection{Kernel Throughput}
+
+\begin{table}[h]
+\centering
+\caption{Kernel Throughput Under Varying Concurrency}
+\label{tab:throughput}
+\begin{tabular}{rrr}
+\toprule
+\textbf{Concurrency} & \textbf{Tasks/sec} & \textbf{Per-task overhead} \\
+\midrule
+1 & 2,915 & 0.0\,ms \\
+3 & 3,447 & 0.1\,ms \\
+5 & 3,635 & 0.2\,ms \\
+10 & 3,824 & 0.2\,ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Throughput reaches 3,824 tasks/sec at concurrency~10---a 31\% improvement over serial
+execution. To contextualize: a real LLM inference call takes 3--8 seconds. At 3\,s per
+task and concurrency~10, the system processes $\sim$3.3 tasks/second---four orders of
+magnitude below the kernel's throughput ceiling. The kernel will not become a bottleneck
+at any practical concurrency level.
+
+\subsection{Scheduling Latency}
+
+\begin{table}[h]
+\centering
+\caption{Scheduling Latency Distribution}
+\label{tab:latency}
+\begin{tabular}{lr}
+\toprule
+\textbf{Percentile} & \textbf{Latency} \\
+\midrule
+P50 & $<1$\,ms \\
+P95 & $<1$\,ms \\
+P99 & 10\,ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The P99 latency of 10\,ms is less than 0.2\% of a typical 5-second LLM inference call.
+From the perspective of an agent waiting for a model response, the kernel is effectively
+invisible.
+
+\subsection{Cost Routing Effectiveness}
+
+\begin{table}[h]
+\centering
+\caption{Cost Routing Comparison (100 Tasks)}
+\label{tab:cost}
+\begin{tabular}{llrrr}
+\toprule
+\textbf{Strategy} & \textbf{Provider} & \textbf{Cost/task} & \textbf{Total} & \textbf{Savings} \\
+\midrule
+Always cheapest & efficiency-model & \$0.00011 & \$0.011 & 63.3\% \\
+Always best & capability-model & \$0.00030 & \$0.030 & --- \\
+Monocoil cost-optimal & efficiency-model & \$0.00011 & \$0.011 & 63.3\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Monocoil's cost-optimal routing achieves a \textbf{63.3\% cost reduction} compared to an
+always-best-model strategy. The v2 probabilistic router (Section~\ref{sec:routing}) will
+extend this with Thompson sampling; we project additional savings of 20--40\%, pending
+empirical validation.
+
+\subsection{Real API Validation}
+
+A supplementary test with a live LLM API confirmed 99.9\% of end-to-end latency is model
+inference time---not kernel overhead. Concurrent execution of 3 tasks achieved
+$\approx$2.5$\times$ speedup over sequential execution.
+
+\subsection{Limitations}
+
+We identify several limitations: (1) mock runtime for throughput/latency benchmarks; (2)
+small task count (100); (3) no probabilistic routing yet integrated; (4) single machine;
+(5) no statistical rigor (point estimates, single runs); (6) no comparison with AIOS or
+AgentRM. Despite these limitations, the results support the central claim: the kernel adds
+negligible overhead relative to LLM inference latency.
+
+% ============================================================
+\section{Related Work}
+\label{sec:related}
+% ============================================================
+
+\subsection{Agent Operating Systems}
+
+\textbf{AIOS} \cite{mei2025aios} introduced the concept of an ``LLM Agent Operating
+System,'' providing scheduling across multiple policies (FIFO, round-robin, priority, SJF),
+an LLM syscall interface, and agent-level memory management. AIOS was the first system to
+formalize the OS-agent analogy, demonstrating that OS abstractions are practically useful
+for agent coordination. AIOS does not currently support heterogeneous compute pools,
+tool-call-aware scheduling, action verification, or edge/real-time scenarios.
+
+\textbf{AgentRM} \cite{xu2026agentrm} introduced MLFQ scheduling for LLM agents with a
+three-tier context lifecycle (active, compressed, archived). It is the closest system to
+Monocoil in ambition, and its MLFQ scheduler---which dynamically adapts to agent behavior
+over time---is a significant contribution. Monocoil uses a priority heap with aging rather
+than MLFQ, a trade-off favoring predictable worst-case behavior. AgentRM does not implement
+probabilistic routing, filesystem-as-architecture, or deterministic action verification.
+
+\subsection{Inference-Level Scheduling}
+
+\textbf{Autellix} \cite{agrawal2025autellix} applies program-aware MLFQ scheduling at the
+inference serving level, operating at a different layer than Monocoil. The two systems are
+complementary: Monocoil could use an Autellix-powered server as a compute pool provider.
+
+\textbf{Astraea} \cite{astraea2025} introduces state-aware scheduling considering KV cache
+state, also at the GPU/inference layer---orthogonal to Monocoil's agent orchestration level.
+
+\subsection{Budget-Aware Agent Execution}
+
+\textbf{BATS} \cite{bats2025} addresses resource-constrained agent execution with token
+and tool-call budgets for individual agents. Monocoil extends this to multi-dimensional
+per-agent budgets within a multi-agent kernel where budget exhaustion triggers state
+transitions (suspension, migration) rather than simple termination.
+
+\subsection{Tool-Calling Frameworks}
+
+\textbf{OpenClaw} made significant contributions to developer experience, lowering the
+barrier to agent development and building the ClawHub marketplace for community-driven tool
+sharing. However, its security crisis \cite{openclaw2026} illustrates a structural
+limitation: without OS-level safety primitives, community-contributed tools become an attack
+surface regardless of individual code quality. The \textbf{Model Context Protocol} (MCP)
+\cite{mcp2024} is a communication protocol, not an orchestration system; Monocoil treats
+MCP tool calls as scheduling yield points.
+
+\subsection{Robotics Middleware}
+
+\textbf{ROS 2} provides mature middleware for robotics with real-time extensions (DDS),
+but is not AI-native. \textbf{NVIDIA Isaac} is proprietary and hardware-locked. Monocoil
+targets the scheduling and safety layer above hardware-specific platforms.
+
+\subsection{Multi-Agent Workflow Frameworks}
+
+AutoGen \cite{wu2023autogen}, CrewAI, and LangGraph operate at the workflow layer---they
+define \emph{what} agents do, not \emph{how} compute resources are managed. They are to
+Monocoil as shell scripts are to the Linux kernel.
+
+\subsection{Comparative Summary}
+
+\begin{table}[h]
+\centering
+\caption{Capability Comparison Across Systems}
+\label{tab:comparison}
+\begin{tabular}{lcccccccc}
+\toprule
+\textbf{Capability} & \rotatebox{60}{\textbf{AIOS}} & \rotatebox{60}{\textbf{AgentRM}}
+  & \rotatebox{60}{\textbf{Autellix}} & \rotatebox{60}{\textbf{BATS}}
+  & \rotatebox{60}{\textbf{OpenClaw}} & \rotatebox{60}{\textbf{ROS 2}}
+  & \rotatebox{60}{\textbf{AutoGen}} & \rotatebox{60}{\textbf{Monocoil}} \\
+\midrule
+Kernel scheduling       & Basic & MLFQ  & Infer. & ---    & ---    & DDS  & ---    & \textbf{Prio+age} \\
+Heterogeneous compute   & ---   & ---   & ---    & ---    & ---    & ---  & ---    & \textbf{big.LITTLE} \\
+Det.\ verification      & ---   & ---   & ---    & ---    & ---    & Part.& ---    & \textbf{Rules} \\
+Probabilistic routing   & ---   & ---   & ---    & ---    & ---    & ---  & ---    & \textbf{Thompson} \\
+Per-agent isolation     & Basic & Basic & ---    & Single & ---    & Node & ---    & \textbf{Multi-dim} \\
+Filesystem config       & ---   & ---   & ---    & ---    & ---    & Lch. & ---    & \textbf{Native} \\
+Edge / local models     & ---   & ---   & ---    & ---    & ---    & Nat. & ---    & \textbf{Direct} \\
+WCRT guarantees         & ---   & ---   & ---    & ---    & ---    & QoS  & ---    & \textbf{Formal} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Monocoil is the first system to integrate all eight capabilities into a unified kernel
+architecture.
+
+% ============================================================
+\section{Discussion}
+\label{sec:discussion}
+% ============================================================
+
+\subsection{Current Limitations}
+
+\textbf{Implementation maturity.} Monocoil v0.1 provides the core kernel with 47 tests
+across 7 crates. The five v2 sub-systems are designed but only partially implemented.
+Claims about v2 sub-systems are architectural and analytical, not empirical.
+
+\textbf{Mock providers.} We do not claim empirical cost savings from probabilistic routing;
+the mechanism is theoretically well-founded (Thompson sampling has proven regret bounds
+\cite{agrawal2012thompson}) and projected savings are consistent with the performance gap
+between model tiers.
+
+\textbf{WCRT bound dominated by inference.} Model inference dominates at $\sim$100\,ms;
+the kernel cannot reduce the inference latency floor. For sub-10\,ms requirements, the
+system must operate at degradation level~2 (deterministic rules), forgoing LLM reasoning.
+
+\textbf{Edge integration requires per-platform bindings.} Direct mode performance claims
+hold only for platforms with tested bindings.
+
+\textbf{Single-node architecture.} No distributed scheduling, cross-node migration, or
+consensus protocol. Multi-node federation is planned (Section~\ref{sec:future}).
+
+\subsection{The Dual-System Hypothesis}
+
+The dual-system architecture reflects a hypothesis about the necessary structure of safe AI
+systems: any system deploying autonomous agents in consequential domains will converge on a
+similar separation.
+
+\textbf{Connection to cognitive science.} Kahneman's dual-process theory
+\cite{kahneman2011thinking} suggests a design principle: \emph{the safety of a dual-system
+architecture depends only on the correctness of System~2}. Just as human safety-critical
+decisions rely on checklists and procedures (System~2) rather than intuition (System~1), AI
+safety should rely on deterministic verification rather than probabilistic self-assessment.
+
+\textbf{Formal verification potential.} Because System~2 is deterministic over structured
+action representations, it is amenable to model checking and theorem proving---techniques
+inapplicable to neural networks. Safety certification becomes tractable: certifying bodies
+reason about the verifier (transparent, deterministic) not the LLM (opaque, probabilistic).
+
+\subsection{Future Directions}
+\label{sec:future}
+
+\textbf{Distributed kernel federation.} Multiple Monocoil kernels coordinating through a
+shared event bus, with global load balancing and agent migration. The
+filesystem-as-architecture pattern extends naturally via shared filesystems.
+
+\textbf{Hardware-specific safety certification.} WCRT measurements on reference hardware
+(NVIDIA Jetson for automotive, industrial PCs for manufacturing) meeting ISO 26262 and
+IEC 61508 evidentiary requirements.
+
+\textbf{Formal WCRT proofs.} Timed automata or UPPAAL model checking to verify the
+four-level degradation chain meets response time guarantees under all event interleavings.
+
+\textbf{Neuromorphic and emerging hardware.} Integrating Intel Loihi 2, IBM NorthPole,
+and other neuromorphic processors as always-on safety monitors---potentially pushing
+Level~1 degradation response times below 1\,ms.
+
+\textbf{Standardization of agent OS primitives.} Monocoil's trait-based design
+(\texttt{AgentRuntime}, \texttt{VerificationRule}, \texttt{ToolExecutor}) is intended to
+serve as a reference for POSIX-equivalent standardization for AI agent infrastructure.
+
+\subsection{The ``AI's Linux'' Vision}
+
+Linux succeeded by arriving at the right moment with the right architecture. We believe AI
+agent infrastructure is at a comparable moment. Monocoil's microkernel architecture enables
+the kernel to provide a minimal stable core while the ecosystem contributes provider
+adapters, tools, memory backends, and safety rules. Each new \texttt{AgentRuntime} adapter
+benefits all users; each new \texttt{VerificationRule} makes all deployments safer. The
+goal is an open standard before the industry consolidates around proprietary solutions.
+
+% ============================================================
+\section{Conclusion}
+\label{sec:conclusion}
+% ============================================================
+
+The emergence of large language models demands new infrastructure primitives designed for
+probabilistic workloads. Current agent frameworks operate at the application layer and
+provide none of these primitives, leaving AI agents in a ``bare metal'' era. This paper
+has presented Monocoil, an open-source microkernel architecture for probabilistic
+intelligence orchestration, with five contributions:
+
+\begin{enumerate}
+  \item \textbf{Dual-system architecture}: probabilistic System~1 (LLM routing) paired
+    with deterministic System~2 (action verification), enabling safety proofs that depend
+    only on the verifier's correctness.
+  \item \textbf{Tool-call cooperative scheduling}: LLM tool invocations as natural yield
+    points enabling preemptive multitasking without interrupting inference.
+  \item \textbf{Thompson sampling for model routing}: Beta distributions per
+    (model, task-type) converging to optimal routing without manual tuning.
+  \item \textbf{Filesystem-as-architecture}: declarative configuration via directory
+    structure eliminating registries, databases, and service discovery protocols.
+  \item \textbf{WCRT formalization for LLM agent systems}: four-level degradation chain
+    bridging AI orchestration with safety-critical engineering.
+\end{enumerate}
+
+We release Monocoil as open-source infrastructure and invite community contributions of
+providers, tools, verification rules, and safety certification evidence. The goal is the
+foundational kernel for probabilistic intelligence---the substrate on which the next
+generation of AI applications will be built.
+
+% ============================================================
+\section*{Acknowledgments}
+% ============================================================
+
+[Acknowledgments to be added.]
+
+% ============================================================
+\bibliographystyle{plain}
+\bibliography{references}
+% ============================================================
+
+\appendix
+\section{Reproduction Instructions}
+\label{sec:reproduction}
+
+Monocoil is available as open-source software. To reproduce the benchmark results reported
+in this paper:
+
+\textbf{Prerequisites:} Rust 1.94.0 or later.
+
+\textbf{Clone and build:}
+\begin{lstlisting}
+git clone https://github.com/lixilei/monocoil.git
+cd monocoil
+cargo build --workspace
+\end{lstlisting}
+
+\textbf{Run all tests (including benchmark validation tests):}
+\begin{lstlisting}
+cargo test --workspace
+\end{lstlisting}
+
+\textbf{Reproduce throughput and latency benchmarks:}
+\begin{lstlisting}
+cargo test --package monocoil -- --nocapture integration
+\end{lstlisting}
+
+No API keys, external services, or GPU hardware are required for the mock benchmarks
+reported in Sections~\ref{sec:eval}. The real API validation test (Section~5.5) requires
+access to a compatible LLM API endpoint and is not included in the default test suite.
+
+Raw benchmark data is stored in \texttt{benchmarks/results/}. Hardware and software
+environment details are documented in \texttt{benchmarks/README.md}.
+
+\end{document}

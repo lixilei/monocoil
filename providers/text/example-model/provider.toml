@@ -1,0 +1,22 @@
+[provider]
+name = "example-model"
+modality = "text"
+tier = "low"
+concurrency = 10
+
+[api]
+base_url = "https://api.example.com/v1"
+key_env = "MONOCOIL_API_KEY"
+format = "openai"
+model_id = "your-model-id"
+
+[limits]
+max_context_tokens = 128000
+max_input_tokens = 128000
+max_output_tokens = 8192
+capabilities = ["streaming", "tool_use"]
+
+[cost]
+input_per_mtok = 1.0
+output_per_mtok = 3.0
+per_request = 0.0

@@ -1,0 +1,16 @@
+[scheduling]
+idle_timeout_ms = 5000
+aging_interval_s = 30
+
+[scheduling.priority_defaults]
+user_interactive = 200
+user_background = 150
+external_message = 120
+agent_ipc = 100
+heartbeat = 50
+housekeeping = 10
+
+[watermarks]
+low = 0.60
+high = 0.80
+critical = 0.90

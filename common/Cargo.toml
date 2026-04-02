@@ -1,0 +1,12 @@
+[package]
+name = "monocoil-common"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+ordered-float.workspace = true
+toml.workspace = true
